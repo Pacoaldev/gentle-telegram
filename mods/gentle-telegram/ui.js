@@ -100,11 +100,13 @@ function log(p, v) {
     return div().px(10).py(6).rounded(p.R.row).bg(p.surface).text_size(12).text_color(p.faint)
       .child("Nothing yet. A question this machine is waiting on is sent to Telegram; an order you type below reaches the shown session.");
   }
+  // A refusal is a sentence, not a label: the row wraps and the log scrolls, so no line is lost to
+  // an ellipsis (S7). The timestamp and the chip stay on the first line, hence `items_start`.
   return v_flex().w_full().gap(2)
-    .children(rows.map((row) => h_flex().w_full().gap(8).items_center()
+    .children(rows.map((row) => h_flex().w_full().gap(8).items_start()
       .child(div().flex_none().w(60).text_size(11).text_color(p.faint).child(clock(row.at)))
-      .child(chip(p, row.kind ?? "note", p[KIND_COLOR[row.kind] ?? "muted"]))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(p.muted).child(String(row.text ?? "")))));
+      .child(div().flex_none().child(chip(p, row.kind ?? "note", p[KIND_COLOR[row.kind] ?? "muted"])))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_size(12).text_color(p.muted).child(String(row.text ?? "")))));
 }
 
 function composer(p, v, cx) {
@@ -118,8 +120,10 @@ function composer(p, v, cx) {
 export function screen(p, v, cx) {
   return v_flex().id("root").size_full().min_h(0).bg(p.background).text_color(p.text).text_size(13).line_height(1.5)
     .child(header(p, v, cx))
-    .child(div().flex_1().min_h(0).overflow_hidden().child(v_flex().w_full().px(14).gap(10).pb(10)
+    // The card keeps its buttons clickable: a scroll container owns pointer input, so it wraps only
+    // the log, never the question (S2).
+    .child(v_flex().flex_1().min_h(0).w_full().px(14).gap(10).pb(10)
       .when(Boolean(v.pending), (el) => el.child(blockerCard(p, v, cx)))
-      .child(log(p, v))))
+      .child(div().flex_1().min_h(0).overflow_y_scroll().child(log(p, v))))
     .child(composer(p, v, cx));
 }
