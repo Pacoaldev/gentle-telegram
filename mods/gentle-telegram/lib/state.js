@@ -18,6 +18,8 @@ export function createState() {
     rateLimitUntil: /** @type {number | null} */ (null),
     bridges: /** @type {any[]} */ ([]),
     seen: /** @type {string[]} */ ([]),
+    // Questions the session refused to take from the desktop: only its terminal answers them.
+    terminalOnly: /** @type {string[]} */ ([]),
     events: /** @type {any[]} */ ([]),
     counters: { seen: 0, answered: 0, orders: 0, errors: 0 },
   };
@@ -85,6 +87,63 @@ export function advanceOffset(state, updates) {
 
 export function counters(state) {
   return { ...createState().counters, ...state?.counters };
+}
+
+/**
+ * The log rows a saved state may carry back into a view: newest first, bounded, and only rows that
+ * still say something. The log lives in the shared state because two views of the same bridge (the
+ * dock card and the floating window) must show the same rows, and only one of them polls.
+ */
+export function sanitizeEvents(list, max = EVENTS_MAX) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const row of list) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+    const text = typeof row.text === "string" ? row.text : "";
+    if (!text) continue;
+    out.push({ ...row, at: typeof row.at === "string" ? row.at : "" });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/**
+ * The open question as it travels through the shared state: the view that polls writes it, and the
+ * other view of the same bridge (the dock card next to the floating window) draws the same one.
+ * Anything that cannot be drawn as a card with buttons is no pending question at all.
+ */
+export function sanitizePending(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const toolCallId = typeof value.toolCallId === "string" ? value.toolCallId : "";
+  const question = typeof value.question === "string" ? value.question : "";
+  if (!toolCallId || !question) return null;
+  const options = (Array.isArray(value.options) ? value.options : [])
+    .filter((option) => option && typeof option === "object" && typeof option.label === "string" && option.label.trim())
+    .map((option) => ({ label: option.label, description: typeof option.description === "string" ? option.description : "" }));
+  if (!options.length) return null;
+  return {
+    sessionId: typeof value.sessionId === "string" ? value.sessionId : "",
+    sessionName: typeof value.sessionName === "string" ? value.sessionName : null,
+    cwd: typeof value.cwd === "string" ? value.cwd : null,
+    agentDir: typeof value.agentDir === "string" ? value.agentDir : null,
+    toolCallId,
+    question,
+    header: typeof value.header === "string" ? value.header : null,
+    state: typeof value.state === "string" ? value.state : null,
+    options,
+    terminalOnly: value.terminalOnly === true,
+  };
+}
+
+/** A saved counter that is not a non-negative integer is not a count: the header keeps its zero. */
+export function sanitizeCounters(value, base = createState().counters) {
+  const saved = value && typeof value === "object" ? value : {};
+  const out = { ...base };
+  for (const key of Object.keys(base)) {
+    const n = saved[key];
+    if (Number.isInteger(n) && n >= 0) out[key] = n;
+  }
+  return out;
 }
 
 /**

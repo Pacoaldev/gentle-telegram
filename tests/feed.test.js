@@ -2,7 +2,11 @@
 // dedup signature NOX9GO settled on (`gentle-feed:<toolCallId>`).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { pendingFrom, feedSignature, pickPending, newestSession, isBlocked, FEED_SCHEMA } from "../mods/gentle-telegram/lib/feed.js";
+import {
+  pendingFrom, feedSignature, pickPending, newestSession, isBlocked, FEED_SCHEMA,
+  markTerminalOnly, applyTerminalOnly, TERMINAL_ONLY_MAX,
+} from "../mods/gentle-telegram/lib/feed.js";
+import { questionKeyboard } from "../mods/gentle-telegram/lib/telegram.js";
 
 const snapshot = (over = {}) => ({
   schema: FEED_SCHEMA,
@@ -87,4 +91,26 @@ test("newestSession: the newest session we can type into, blocker or not", () =>
   assert.equal(newestSession([{ snapshot: snapshot({ identity: { sessionId: "no-dir" } }) }]), null, "a session with no agent dir cannot be talked to");
   assert.equal(newestSession([]), null);
   assert.equal(newestSession(null), null);
+});
+test("markTerminalOnly: a refusal the bridge learned is remembered once, and bounded", () => {
+  const state = { terminalOnly: [] };
+  assert.equal(markTerminalOnly(state, "call_9"), true);
+  assert.equal(markTerminalOnly(state, "call_9"), false, "the same refusal is not stored twice");
+  assert.deepEqual(state.terminalOnly, ["call_9"]);
+  assert.equal(markTerminalOnly(state, ""), false, "a question with no tool call id is not remembered");
+  assert.equal(markTerminalOnly(null, "call_9"), false);
+  for (let i = 0; i < TERMINAL_ONLY_MAX + 5; i += 1) markTerminalOnly(state, `call_${i}`);
+  assert.equal(state.terminalOnly.length, TERMINAL_ONLY_MAX, "the memory is bounded like the rest of the state");
+  assert.equal(state.terminalOnly.at(-1), `call_${TERMINAL_ONLY_MAX + 4}`, "the newest refusal is the one kept");
+});
+test("applyTerminalOnly: a refused question is never offered as a button again", () => {
+  const pending = pendingFrom(snapshot());
+  assert.equal(applyTerminalOnly(pending, { terminalOnly: [] }), pending, "an unknown question is left untouched");
+  assert.equal(applyTerminalOnly(pending, null), pending);
+  assert.equal(applyTerminalOnly(null, { terminalOnly: ["call_9"] }), null);
+  const refused = applyTerminalOnly(pending, { terminalOnly: ["call_9"] });
+  assert.equal(refused.terminalOnly, true, "the refusal outranks the feed's optimistic verdict");
+  assert.equal(refused.toolCallId, "call_9");
+  assert.equal(questionKeyboard(refused), null, "and it carries no answer buttons");
+  assert.equal(pending.terminalOnly, false, "the pending question itself is not mutated");
 });

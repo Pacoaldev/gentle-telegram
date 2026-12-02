@@ -16,9 +16,9 @@ import { View, div } from "gpui-kit";
 import { TextareaState } from "gpui-base";
 import { checking, closeOverlay, nextCommand, props, shared, setShared } from "herdr";
 import * as rt from "./runtime.js";
-import { decodeUpdate, blockerText, questionKeyboard, firstAllowedChat } from "./lib/telegram.js";
-import { feedSignature } from "./lib/feed.js";
-import { counters } from "./lib/state.js";
+import { decodeUpdate, blockerText, questionKeyboard, firstAllowedChat, TERMINAL_ONLY_NOTE } from "./lib/telegram.js";
+import { feedSignature, applyTerminalOnly, markTerminalOnly } from "./lib/feed.js";
+import { counters, sanitizePending } from "./lib/state.js";
 import { palette } from "./tokens.js";
 import { screen } from "./ui.js";
 
@@ -55,10 +55,22 @@ const kitOff = () => {
 };
 
 export default class GentleTelegram extends View {
+  /**
+   * The open question lives in the shared state, like the log: the window and the dock card are two
+   * views of one bridge, and only one of them polls. A field of its own would leave the other one
+   * with an empty card, which reads as "the bridge does not see the question".
+   */
+  get pending() {
+    return this.state.pending ?? null;
+  }
+  set pending(value) {
+    this.state.pending = sanitizePending(value);
+  }
   init(_props, cx) {
     this.state = rt.loadState();
     this.settings = { token: null, allowlist: "", poll: true, orders: true, details: true };
-    this.pending = null;
+    // `this.pending` is the shared state's question: a fresh view must not wipe the one another
+    // view already announced, so nothing is cleared here.
     this.counters = counters(this.state);
     this.error = null;
     this.errorAt = 0;
@@ -124,6 +136,14 @@ export default class GentleTelegram extends View {
       // view's is doing the work; a stranded loop's claim expires and is taken over).
       if (!rt.claimPoller(this.pollerId)) {
         this.status = "idle";
+        // The other view heard it: take its log, its counters and its open question, so both windows
+        // say the same thing even though only one long poll runs.
+        const written = rt.readSharedView();
+        this.state.events = written.events;
+        this.state.counters = written.counters;
+        this.state.pending = written.pending;
+        this.counters = counters(this.state);
+        cx.timer.after(1, (cx) => cx.notify());
         await cx.sleep(IDLE_MS);
         continue;
       }
@@ -249,6 +269,13 @@ export default class GentleTelegram extends View {
       if (!admission.allowed) continue;
       if (update.kind === "callback") await this.takeAnswer(update, cx);
       else if (update.relay && settings.orders) await this.relay(update.text, address, cx, update.chatId);
+      else if (update.kind === "message") {
+        // A message that reaches the bridge is never dropped in silence: silence on the phone reads
+        // as "it does not work", so the log names the rule that kept it out (S7).
+        rt.logEvent(this.state, "notice", update.relay
+          ? "Orders are off: that message was not relayed."
+          : `Not an order, nothing sent: ${update.text.slice(0, 80)}`);
+      }
     }
     rt.advanceOffset(this.state, updates);
     rt.saveState(this.state);
@@ -271,12 +298,21 @@ export default class GentleTelegram extends View {
       await this.tell(token, "answerCallback", update, "That question is no longer open.");
       return;
     }
+    if (this.pending?.toolCallId === update.toolCallId && this.pending.terminalOnly) {
+      await this.tell(token, "answerCallback", update, TERMINAL_ONLY_NOTE);
+      return;
+    }
     const pendingSnap = this.pending;
     const label = pendingSnap?.options?.[update.option]?.label ?? `option ${update.option + 1}`;
     this.busy = true;
     const result = await rt.answerQuestion({ target, option: update.option, sleep: (ms) => cx.sleep(ms) });
     this.busy = false;
     if (!result.ok) {
+      if (result.error?.code === "answer_in_terminal") {
+        this.refuseInTerminal(pendingSnap?.toolCallId === update.toolCallId ? pendingSnap : null, update.toolCallId);
+        await this.tell(token, "answerCallback", update, TERMINAL_ONLY_NOTE);
+        return;
+      }
       if (result.error?.code === "question_mismatch") {
         rt.forgetBridge(this.state, update.toolCallId);
         if (this.pending?.toolCallId === update.toolCallId) this.pending = null;
@@ -335,7 +371,10 @@ export default class GentleTelegram extends View {
 
   /** A question the machine now waits on: tell the allowed chat, once (S7). */
   announce(entries, cx) {
-    this.pending = rt.pendingOf(entries);
+    const found = applyTerminalOnly(rt.pendingOf(entries), this.state);
+    const moved = (found?.toolCallId ?? null) !== (this.pending?.toolCallId ?? null) || Boolean(found) !== Boolean(this.pending);
+    this.pending = found;
+    if (moved) rt.saveState(this.state);
     if (!this.pending || !this.settings.token) {
       cx.notify();
       return;
@@ -437,9 +476,30 @@ export default class GentleTelegram extends View {
     this.relay(text, rt.focusedAddress(), cx, firstAllowedChat(this.settings.allowlist, this.state.chatId));
   }
 
+  /**
+   * The session refused a desktop answer (`answer_in_terminal`): the question belongs to its own
+   * terminal, so the bridge remembers that, drops the buttons from the panel and from the Telegram
+   * message, and says where to answer instead of repeating a refusal that reads like a bridge bug.
+   */
+  refuseInTerminal(pending, toolCallId) {
+    const learned = markTerminalOnly(this.state, toolCallId);
+    if (this.pending?.toolCallId === toolCallId) this.pending = { ...this.pending, terminalOnly: true };
+    const bridge = rt.bridgeFor(this.state, toolCallId);
+    if (bridge && Number.isInteger(bridge.messageId)) {
+      // Late enough that the question is no longer the pending one: the message keeps its text and
+      // only loses its buttons, so nothing said on the phone is rewritten by a guess.
+      const known = pending?.toolCallId === toolCallId ? pending : null;
+      const edited = known
+        ? rt.editMessage(this.settings.token, bridge.chatId, bridge.messageId, blockerText({ ...known, terminalOnly: true }))
+        : rt.clearKeyboard(this.settings.token, bridge.chatId, bridge.messageId);
+      edited.catch(() => null);
+    }
+    if (learned) rt.logEvent(this.state, "notice", TERMINAL_ONLY_NOTE);
+    rt.saveState(this.state);
+  }
   answer(cx, option) {
     const pending = this.pending;
-    if (!pending?.agentDir || this.busy) return;
+    if (!pending || !pending.agentDir || pending.terminalOnly || this.busy) return;
     const bridge = rt.bridgeFor(this.state, pending.toolCallId);
     const target = { sessionId: pending.sessionId, agentDir: pending.agentDir, toolCallId: pending.toolCallId };
     this.busy = true;
@@ -454,6 +514,8 @@ export default class GentleTelegram extends View {
         if (bridge?.agentDir) {
           rt.editMessage(this.settings.token, bridge.chatId, bridge.messageId, `✅ ${label}`).catch(() => null);
         }
+      } else if (result.error?.code === "answer_in_terminal") {
+        this.refuseInTerminal(pending, pending.toolCallId);
       } else {
         if (result.error?.code === "question_mismatch") {
           rt.forgetBridge(this.state, pending.toolCallId);

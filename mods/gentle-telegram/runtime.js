@@ -17,9 +17,9 @@ import {
   apiUrl, getUpdatesBody, chooseChat, safeText, telegramFetchFailedInHost, telegramCurlTimeoutSeconds,
   telegramRefusalDetail, telegramPreferCurlTransport, telegramRetryAfterSeconds, isTelegramWebhookConflict,
 } from "./lib/telegram.js";
-import { pickPending, newestSession } from "./lib/feed.js";
+import { pickPending, newestSession, TERMINAL_ONLY_MAX } from "./lib/feed.js";
 import { answerAction, promptAction, validateAction, inboxPath, outboxPath, parseActionResult } from "./lib/actions.js";
-import { createState, noteSeen, pushEvent, advanceOffset, takePollerClaim, syncTokenScope, SEEN_MAX } from "./lib/state.js";
+import { createState, noteSeen, pushEvent, advanceOffset, takePollerClaim, syncTokenScope, SEEN_MAX, sanitizeEvents, sanitizeCounters, sanitizePending } from "./lib/state.js";
 
 /** Settings keys, as declared in kit.json. */
 export const SETTING = {
@@ -72,12 +72,20 @@ export function loadState() {
   if (typeof raw.tokenKey === "string") state.tokenKey = raw.tokenKey;
   if (Number.isInteger(raw.rateLimitUntil)) state.rateLimitUntil = raw.rateLimitUntil;
   if (Array.isArray(raw.seen)) state.seen = raw.seen.filter((s) => typeof s === "string").slice(-SEEN_MAX);
+  if (Array.isArray(raw.terminalOnly)) {
+    state.terminalOnly = raw.terminalOnly.filter((s) => typeof s === "string").slice(-TERMINAL_ONLY_MAX);
+  }
   if (Number.isInteger(raw.chatId)) state.chatId = raw.chatId;
   if (Array.isArray(raw.bridges)) {
     state.bridges = raw.bridges
       .filter((b) => b && typeof b === "object" && typeof b.toolCallId === "string" && typeof b.sessionId === "string")
       .slice(-BRIDGES_MAX);
   }
+  // The log is shared, not per-view: the dock card and the window show the same rows, and the one
+  // that is not polling still sees what the other one heard.
+  state.events = sanitizeEvents(raw.events);
+  state.counters = sanitizeCounters(raw.counters, createState().counters);
+  state.pending = sanitizePending(raw.pending);
   return state;
 }
 
@@ -86,10 +94,27 @@ export function saveState(state) {
     offset: state.offset,
     tokenKey: state.tokenKey ?? null,
     seen: state.seen.slice(-SEEN_MAX),
+    terminalOnly: Array.isArray(state.terminalOnly) ? state.terminalOnly.slice(-TERMINAL_ONLY_MAX) : [],
     chatId: state.chatId ?? null,
     bridges: state.bridges.slice(-BRIDGES_MAX),
     rateLimitUntil: Number.isInteger(state.rateLimitUntil) ? state.rateLimitUntil : null,
+    events: sanitizeEvents(state.events),
+    counters: sanitizeCounters(state.counters, createState().counters),
+    pending: sanitizePending(state.pending),
   });
+}
+/**
+ * What the view that polls wrote, for the view that does not: the log, the counters and the open
+ * question are one bridge's state, not one window's.
+ */
+export function readSharedView() {
+  const saved = shared(STATE_KEY);
+  const raw = saved && typeof saved === "object" ? saved : {};
+  return {
+    events: sanitizeEvents(raw.events),
+    counters: sanitizeCounters(raw.counters, createState().counters),
+    pending: sanitizePending(raw.pending),
+  };
 }
 
 /** Remember which Telegram message carries which question, so a tap finds its session (S2). */
@@ -268,6 +293,14 @@ export async function sendMessage(token, chatId, text, keyboard) {
   return call(token, "sendMessage", body);
 }
 
+/** The question stays as it was sent; only its answer buttons are taken away (S2: a refusal). */
+export async function clearKeyboard(token, chatId, messageId) {
+  return call(token, "editMessageReplyMarkup", {
+    chat_id: chatId,
+    message_id: messageId,
+    reply_markup: { inline_keyboard: [] },
+  });
+}
 /** The answer is written back over the question, and its buttons are taken away. */
 export async function editMessage(token, chatId, messageId, text) {
   return call(token, "editMessageText", {
@@ -501,9 +534,12 @@ export function focusedAddress() {
   return null;
 }
 
-/** One line for the view's log, and the counter it belongs to. */
+/** One line for the view's log, and the counter it belongs to. Saved at once: a row that is only
+ * in memory is a row the other view of this bridge never shows. */
 export function logEvent(state, kind, text, extra = {}) {
-  return pushEvent(state, { kind, text: safeText(String(text ?? "")).slice(0, 400), ...extra });
+  const event = pushEvent(state, { kind, text: safeText(String(text ?? "")).slice(0, 400), ...extra });
+  saveState(state);
+  return event;
 }
 
 export { noteSeen, advanceOffset, syncTokenScope, isTelegramWebhookConflict };

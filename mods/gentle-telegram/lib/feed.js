@@ -72,6 +72,37 @@ export function pendingFrom(snapshot) {
   };
 }
 
+/** How many refused questions the bridge remembers as terminal-only (bounded like the rest). */
+export const TERMINAL_ONLY_MAX = 64;
+
+/**
+ * Remember that the session refused a desktop answer for this question (`answer_in_terminal`): the
+ * feed said the question was answerable and the session said it was not, so the refusal is the
+ * truth the bridge keeps. Returns true only when it was not remembered already.
+ */
+export function markTerminalOnly(state, toolCallId) {
+  const id = str(toolCallId);
+  if (!state || typeof state !== "object" || !id) return false;
+  if (!Array.isArray(state.terminalOnly)) state.terminalOnly = [];
+  if (state.terminalOnly.includes(id)) return false;
+  state.terminalOnly.push(id);
+  if (state.terminalOnly.length > TERMINAL_ONLY_MAX) {
+    state.terminalOnly.splice(0, state.terminalOnly.length - TERMINAL_ONLY_MAX);
+  }
+  return true;
+}
+
+/**
+ * The pending question as the bridge shows it: the feed's own verdict, or a refusal this bridge
+ * learned. A question the session already refused is never offered as a button again.
+ */
+export function applyTerminalOnly(pending, state) {
+  if (!pending || typeof pending !== "object") return pending;
+  if (pending.terminalOnly === true) return pending;
+  const refused = Array.isArray(state?.terminalOnly) ? state.terminalOnly : [];
+  return refused.includes(pending.toolCallId) ? { ...pending, terminalOnly: true } : pending;
+}
+
 /** The dedup signature NOX9GO uses for a feed blocker: the tool call is the identity. */
 export function feedSignature(pending) {
   const toolCallId = str(pending?.toolCallId);
