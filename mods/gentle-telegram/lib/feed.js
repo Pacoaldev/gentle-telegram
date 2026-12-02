@@ -65,6 +65,10 @@ export function pendingFrom(snapshot) {
     header: str(question.header) || null,
     state: activity.state,
     options,
+    // The feed's own verdict on whether the desktop may pick this answer (a provider-owned
+    // consent, a questionnaire, a multi-select): asking a session that said no only earns
+    // `answer_in_terminal`, so the bridge never offers a button for it.
+    terminalOnly: question.terminalOnly === true,
   };
 }
 

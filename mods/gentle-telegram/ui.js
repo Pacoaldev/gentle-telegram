@@ -3,6 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
 import { props } from "herdr";
+import { TERMINAL_ONLY_NOTE } from "./lib/telegram.js";
 
 const CLEAR = "#00000000";
 const LOG_ROWS = 14;
@@ -81,14 +82,15 @@ function blockerCard(p, v, cx) {
         .child(`${q.sessionName ?? q.sessionId}${q.cwd ? ` · ${q.cwd}` : ""}`)))
     .when(Boolean(q.header), (el) => el.child(div().text_size(11).text_color(p.faint).child(q.header)))
     .child(div().text_size(13).child(q.question))
-    .child(h_flex().w_full().gap(6).items_center().flex_wrap()
+    .when(Boolean(q.terminalOnly), (el) => el.child(notice(p, TERMINAL_ONLY_NOTE, p.warn)))
+    .when(!q.terminalOnly, (el) => el.child(h_flex().w_full().gap(6).items_center().flex_wrap()
       .children(q.options.map((option, index) => button(
         p,
         `${index + 1}. ${option.label}`,
         (_e, cx) => v.answer(cx, index),
         { disabled: v.busy || !q.agentDir },
-      )))
-      .when(!q.agentDir, (el) => el.child(div().text_size(11).text_color(p.err).child("no agent folder: answer in the session's own TUI"))));
+      )))))
+    .when(!q.agentDir, (el) => el.child(div().text_size(11).text_color(p.err).child("no agent folder: answer in the session's own TUI")));
 }
 
 function log(p, v) {

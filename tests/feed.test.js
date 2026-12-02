@@ -21,7 +21,13 @@ test("pendingFrom: a blocked session with an option question becomes a blocker",
     agentDir: "C:\\Users\\me\\.gentle-shell\\agent",
     toolCallId: "call_9", question: "¿Sigo?", header: "Plan", state: "blocked",
     options: [{ label: "SI", description: "dale" }, { label: "NO", description: "" }],
+    terminalOnly: false,
   });
+});
+test("pendingFrom: a question the desktop may not answer keeps the blocker and says so", () => {
+  const p = pendingFrom(snapshot({ pendingQuestion: { ...snapshot().pendingQuestion, terminalOnly: true } }));
+  assert.equal(p.terminalOnly, true, "the feed's own terminalOnly is the truth, not this mod's guess");
+  assert.equal(pendingFrom(snapshot()).terminalOnly, false);
 });
 
 test("pendingFrom: 'waiting' counts as blocked, any other state does not", () => {

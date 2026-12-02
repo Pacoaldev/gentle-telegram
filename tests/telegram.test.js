@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   apiUrl, getUpdatesBody, decodeUpdate, encodeCallbackData, decodeCallbackData,
-  inlineKeyboard, blockerText, orderText, isAllowedChat, chooseChat, safeText, firstAllowedChat,
+  inlineKeyboard, blockerText, questionKeyboard, orderText, isAllowedChat, chooseChat, safeText, firstAllowedChat,
   isRelayOrderText,
   telegramFetchFailedInHost, telegramCurlTimeoutSeconds, telegramRefusalDetail, telegramPreferCurlTransport,
   telegramRetryAfterSeconds, isTelegramWebhookConflict,
@@ -128,6 +128,20 @@ test("blockerText: the question, its options and the session, never the word Her
   assert.match(text, /2\. NO/);
   assert.match(text, /nox9go/);
   assert.deepEqual(blockerText({ question: "", options: [] }), "");
+});
+test("blockerText: a terminal-only question says where it is answered, not to tap a button", () => {
+  const text = blockerText({
+    question: "¿Cómo procedo?", sessionId: "s1", sessionName: "nox9go",
+    options: [{ label: "Hacerlo inline ahora" }], terminalOnly: true,
+  });
+  assert.match(text, /Terminal view/);
+  assert.doesNotMatch(text, /Tap a button/);
+  assert.doesNotMatch(blockerText({ question: "¿Sigo?", options: [{ label: "SI" }] }), /Terminal view/);
+});
+test("questionKeyboard: a terminal-only question is sent with no answer buttons", () => {
+  const question = { toolCallId: "call_9", options: [{ label: "SI" }, { label: "NO" }] };
+  assert.equal(questionKeyboard({ ...question, terminalOnly: true }), null);
+  assert.equal(questionKeyboard(question).inline_keyboard.length, 2, "an answerable question keeps its buttons");
 });
 
 test("orderText: an order is echoed with the session it reached", () => {

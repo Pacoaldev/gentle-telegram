@@ -106,6 +106,13 @@ export function inlineKeyboard(options, toolCallId) {
   return { inline_keyboard: rows };
 }
 
+/** The answer of a question the desktop may not pick (feed `terminalOnly`, Gentle Pi's
+ * `answer_in_terminal`): only the session's own Terminal view can take it. */
+export const TERMINAL_ONLY_NOTE = "Answer this question in the Terminal view.";
+/** The answer buttons of one question, or null when the session would refuse a desktop answer. */
+export function questionKeyboard(pending) {
+  return pending?.terminalOnly === true ? null : inlineKeyboard(pending?.options, pending?.toolCallId);
+}
 /** The Telegram message of a blocker: what is asked, where, and every option with its number. */
 export function blockerText(pending) {
   const question = typeof pending?.question === "string" ? pending.question.trim() : "";
@@ -116,7 +123,9 @@ export function blockerText(pending) {
   lines.push(question);
   const options = Array.isArray(pending.options) ? pending.options.slice(0, MAX_OPTIONS) : [];
   options.forEach((option, index) => lines.push(`${index + 1}. ${buttonLabel(option, index)}`));
-  lines.push("Tap a button to answer, or send text to relay an order to this session.");
+  lines.push(pending.terminalOnly === true
+    ? TERMINAL_ONLY_NOTE
+    : "Tap a button to answer, or send text to relay an order to this session.");
   return lines.join("\n");
 }
 

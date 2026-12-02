@@ -16,7 +16,7 @@ import { View, div } from "gpui-kit";
 import { TextareaState } from "gpui-base";
 import { checking, closeOverlay, nextCommand, props, shared, setShared } from "herdr";
 import * as rt from "./runtime.js";
-import { decodeUpdate, blockerText, inlineKeyboard, firstAllowedChat } from "./lib/telegram.js";
+import { decodeUpdate, blockerText, questionKeyboard, firstAllowedChat } from "./lib/telegram.js";
 import { feedSignature } from "./lib/feed.js";
 import { counters } from "./lib/state.js";
 import { palette } from "./tokens.js";
@@ -352,7 +352,7 @@ export default class GentleTelegram extends View {
       return;
     }
     const pending = this.pending;
-    const keyboard = inlineKeyboard(pending.options, pending.toolCallId);
+    const keyboard = questionKeyboard(pending);
     rt.sendMessage(this.settings.token, chatId, blockerText(pending), keyboard)
       .then((message) => {
         // ponytail: mark seen only after Telegram accepts; early mark silenced blockers on transient send failures.
