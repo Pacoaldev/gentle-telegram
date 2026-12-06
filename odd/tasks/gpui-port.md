@@ -10,6 +10,7 @@ Branch `gpui-port`. Keep the Herdr mod (`mods/gentle-telegram`) byte-identical t
 - S4: Syntax/flow parity with the original mod's commands where possible: `gentle-telegram.check` / `start` / `stop` / `send` / `forget-chat` keep their semantics (same keys, same poll/allowlist/orders/details settings).
 - S5: `node --test tests/` (53 tests) still passes from the repo root on the branch; no test is deleted.
 - S6: Token storage for the port never enters git or logs; a gitignored local config file or env `GENTLE_TELEGRAM_TOKEN` supplies the bot token, mirroring Herdr's "never logged" rule.
+- S7 (T4 workaround, user's "Hazlo"): the port drives the bridge WITHOUT the missing gpui feed writer: a deriver reads the live session JSONL history this Pi harness DOES write (`~/.gentle-shell/agent/sessions/<project>/*.jsonl` — this session id 01a24c6e confirmed there), and derives/writes a compatible `gentle-shell.desktop-feed/v1` snapshot into `~/.gentle-shell/agent/desktop/sessions/<sessionId>.json` when and only when a real blocked choice question is pending (an `ask_user_question` awaiting an answer in the JSONL tail). Never fabricates answers; never writes once the question is answered; removes the snapshot when the question resolves.
 
 ## Tasks
 
@@ -18,6 +19,7 @@ Branch `gpui-port`. Keep the Herdr mod (`mods/gentle-telegram`) byte-identical t
 | T1 | S1,S5 | verify | — | Confirm `mods/gentle-telegram` untouched: `herdr-app check` + `node --test tests/` green on gpui-port branch |
 | T2 | S2,S3,S4,S6 | implement | f828f21 | DONE (worker mxc4r0r9-2-622z): poller.mjs + gentle-telegram.ts + README + tests. RED 0/1 → GREEN 19/0; full suite 80/80; `herdr-app check` passes; `git diff --stat main -- mods/` empty (S1 kept). Note: spec's "53 tests" was stale → 80 now. |
 | T3 | S2,S4 | verify | — | End-to-end: session blocked on an option question → Telegram message with one button/option → tap writes action file → session unblocks; Telegram text message → order relayed to newest session with an inbox |
+| T4 | S7 | implement | — | Feed-deriver workaround: read real Pi session JSONL, derive a desktop-feed snapshot when a blocked choice is pending, clean it up on resolution; wire it before the bridge's announce scan |
 
 ## Log
 
