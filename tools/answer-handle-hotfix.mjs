@@ -180,7 +180,7 @@ function backupPath(bundleDir, fileName) {
 }
 
 function nodeCheck(filePath) {
-	const result = spawnSync(process.execPath, ["--check", filePath], { encoding: "utf8" });
+	const result = spawnSync(process.execPath, ["--check", filePath], { encoding: "utf8", windowsHide: true });
 	return {
 		ok: result.status === 0,
 		output: `${result.stdout ?? ""}${result.stderr ?? ""}`.trim(),

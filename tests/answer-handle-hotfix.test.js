@@ -182,6 +182,16 @@ test("apply then revert round trip restores the original bytes exactly and is id
 	}
 });
 
+// The tool shells out to `node --check` on Windows, where a console app spawned without
+// `windowsHide: true` flashes a visible console window. Pin the option on the spawnSync
+// call by reading the source (same invariant as tests/no-console-window.test.js).
+test("answer-handle-hotfix.mjs: the node --check spawn hides its console window on Windows", () => {
+	const source = readFileSync(new URL("../tools/answer-handle-hotfix.mjs", import.meta.url), "utf8");
+	const call = source.match(/spawnSync\([\s\S]*?\{\s*([\s\S]*?)\}\s*\)/);
+	assert.ok(call, "expected a spawnSync(...) call with an options object in the source");
+	assert.match(call[1], /windowsHide\s*:\s*true/, `spawnSync options must set windowsHide: true, got: {${call[1]}}`);
+});
+
 test("revertBundle without a backup changes nothing", () => {
 	const dir = makeBundle(PATCHED_CHOICE, PATCHED_QUESTION);
 	try {
