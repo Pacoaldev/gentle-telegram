@@ -177,3 +177,50 @@ test("writeDerivedSnapshots: writes while pending and removes the file once answ
     await rm(root, { recursive: true, force: true });
   }
 });
+
+/** The snapshot the installed Pi build publishes itself: no `derivedBy` mark, absolute agent dir. */
+const publishedSnapshot = () => JSON.stringify({
+  schema: "gentle-shell.desktop-feed/v1",
+  updatedAt: "2026-12-06T22:20:53.911Z",
+  identity: { sessionId: SESSION_ID, sessionName: "live", cwd: "C:/work", agentDir: "C:/Users/me/.gentle-shell/agent" },
+  activity: { state: "working", phase: "deciding" },
+}, null, 2);
+
+/** A temp agent folder whose session JSONL holds `lines` and whose snapshot is the real writer's. */
+async function writerFixture(root, lines) {
+  const agentDir = join(root, "agent");
+  const project = join(agentDir, "sessions", "proj");
+  const snapshots = join(agentDir, "desktop", "sessions");
+  await mkdir(project, { recursive: true });
+  await mkdir(snapshots, { recursive: true });
+  await writeFile(join(project, `2026-11-24T09-21-52-681Z_${SESSION_ID}.jsonl`), `${jsonl(...lines).join("\n")}\n`);
+  const snapshot = join(snapshots, `${SESSION_ID}.json`);
+  const published = publishedSnapshot();
+  await writeFile(snapshot, published);
+  return { agentDir, snapshot, published };
+}
+
+test("writeDerivedSnapshots: a real writer's snapshot is never overwritten while a question is pending (S8)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "feed-deriver-"));
+  try {
+    const { agentDir, snapshot, published } = await writerFixture(root, [askChoice()]);
+    const result = await writeDerivedSnapshots([agentDir]);
+    assert.deepEqual(result, { written: [], removed: [] }, "the real writer's file is left untouched");
+    assert.equal(await readFile(snapshot, "utf8"), published);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("writeDerivedSnapshots: a real writer's snapshot survives when no question is pending (S8)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "feed-deriver-"));
+  try {
+    const lines = [{ type: "message", message: { role: "assistant", content: [{ type: "text", text: "working" }] } }];
+    const { agentDir, snapshot, published } = await writerFixture(root, lines);
+    const result = await writeDerivedSnapshots([agentDir]);
+    assert.deepEqual(result, { written: [], removed: [] }, "the session keeps the snapshot the order path needs");
+    assert.equal(await readFile(snapshot, "utf8"), published);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

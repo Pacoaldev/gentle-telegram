@@ -1,11 +1,17 @@
-// T4 / S7: the feed deriver. This machine's gpui build writes no desktop feed, so the bridge
-// reconstructs the same `gentle-shell.desktop-feed/v1` contract the missing writer would produce,
-// out of the Pi session JSONL history the harness DOES write
+// T4 / S7: the feed deriver. Older gpui builds wrote no desktop feed, so the bridge reconstructs
+// the same `gentle-shell.desktop-feed/v1` contract the missing writer would produce, out of the Pi
+// session JSONL history the harness DOES write
 // (`<agentDir>/sessions/<project>/<stamp>_<sessionId>.jsonl` — this session 01a24c6e confirmed
 // there). It derives a snapshot only when a real blocked choice question is pending: an assistant
 // `ask_user_question` / `ask_user_choice` tool call with no matching toolResult later in the file.
-// It never fabricates an answer, and it removes the snapshot once the question resolves so the
+// It never fabricates an answer, and it removes its own snapshot once the question resolves so the
 // poller's newest-blocker pick stays honest.
+//
+// S8: the installed Pi build (5.1.0-1.8.0) publishes that same `<sessionId>.json` itself, so the
+// two writers share one path. Every snapshot this deriver writes is marked DERIVED_BY; a file that
+// carries no such mark belongs to the real writer and is NEVER overwritten or removed. On a build
+// that publishes the feed the deriver is a no-op, so it can no longer delete a live session's
+// snapshot and break the order path (`newestSession`).
 //
 // Only the tail is read (DERIVE_TAIL lines): while a question is pending nothing more is appended
 // to the session, so the open call is always near the end of the file.
@@ -13,7 +19,7 @@
 // Reaching into mods/ is read-only: this port never edits the Herdr mod (S1).
 
 import { createHash } from "node:crypto";
-import { readFile, readdir, stat, writeFile, mkdir, rm } from "node:fs/promises";
+import { readFile, readdir, writeFile, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { FEED_SCHEMA } from "../mods/gentle-telegram/lib/feed.js";
@@ -22,6 +28,8 @@ import { agentDirs } from "./poller.mjs";
 
 /** How many trailing JSONL lines are read per session: enough to hold an open tool call. */
 export const DERIVE_TAIL = 40;
+/** Marks a snapshot this deriver wrote, so it never touches the real writer's file (S8). */
+export const DERIVED_BY = "gentle-shell-gpui/feed-deriver";
 /** The tool names that open a choice question a Telegram keyboard can answer by index. */
 const ASK_TOOLS = new Set(["ask_user_question", "ask_user_choice"]);
 /** A content block that carries a tool call, as the Pi harness writes it. */
@@ -144,6 +152,26 @@ function sessionIdOf(name) {
 const snapshotPath = (agentDir, sessionId) => `${dirOf(agentDir)}/desktop/sessions/${sessionId}.json`;
 
 /**
+ * The snapshot already at a path, as `{ exists, value }`. A file that exists but cannot be parsed
+ * is reported as `exists: true, value: null`, so a half-written real-writer file is treated as
+ * foreign and never clobbered.
+ */
+async function readSnapshot(path) {
+  let text;
+  try {
+    text = await readFile(path, "utf8");
+  } catch {
+    return { exists: false, value: null };
+  }
+  try {
+    const value = JSON.parse(text);
+    return { exists: true, value: value && typeof value === "object" && !Array.isArray(value) ? value : null };
+  } catch {
+    return { exists: true, value: null };
+  }
+}
+
+/**
  * Derive and write every session's snapshot under the given agent folders (default: the same
  * `agentDirs()` the poller scans). A session whose question is done has its snapshot removed.
  * Returns the paths written and removed, so a caller can log or test without reading disk back.
@@ -179,11 +207,15 @@ export async function writeDerivedSnapshots(dirs = agentDirs()) {
         }
         const target = snapshotPath(agentDir, sessionId);
         try {
+          // A real writer's snapshot (any file this deriver did not mark) is authoritative: the
+          // installed Pi build publishes this same path, so it is never overwritten or removed.
+          const existing = await readSnapshot(target);
+          if (existing.exists && existing.value?.derivedBy !== DERIVED_BY) continue;
           if (snapshot) {
             await mkdir(`${dirOf(agentDir)}/desktop/sessions`, { recursive: true });
-            await writeFile(target, JSON.stringify(snapshot, null, 2));
+            await writeFile(target, JSON.stringify({ ...snapshot, derivedBy: DERIVED_BY }, null, 2));
             written.push(target);
-          } else if (await stat(target).then(() => true, () => false)) {
+          } else if (existing.exists) {
             await rm(target, { force: true });
             removed.push(target);
           }
