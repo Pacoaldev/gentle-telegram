@@ -83,7 +83,7 @@ export default function gentleTelegram(pi: ExtensionAPI) {
         const path = pidPath(dirs);
         const running = await readPid(path);
         if (running && alive(running)) return line(`The bridge is already running (pid ${running}).`);
-        const child = spawn(process.execPath, [POLLER], { detached: true, stdio: "ignore", env: process.env });
+        const child = spawn(process.execPath, [POLLER], { detached: true, stdio: "ignore", env: process.env, windowsHide: true });
         child.unref();
         if (path && child.pid) {
           try {

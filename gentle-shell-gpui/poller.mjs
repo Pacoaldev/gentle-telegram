@@ -280,7 +280,7 @@ const CURL = process.platform === "win32" ? "curl.exe" : "curl";
 
 function run(command, args, timeout) {
   return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout, maxBuffer: 8 << 20 }, (error, stdout, stderr) => {
+    execFile(command, args, { timeout, maxBuffer: 8 << 20, windowsHide: true }, (error, stdout, stderr) => {
       if (error) reject(new Error(String(stderr || stdout || error.message || "command failed").trim()));
       else resolve(String(stdout));
     });
