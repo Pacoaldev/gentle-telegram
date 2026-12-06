@@ -12,3 +12,5 @@ preview-full.png
 preview-desktop.png
 gpui-kit.d.ts
 jsconfig.json
+# gentle-shell-gpui Telegram bridge: the bot token (and allowlist) live here, never in git.
+gentle-shell-gpui/config.local.json
