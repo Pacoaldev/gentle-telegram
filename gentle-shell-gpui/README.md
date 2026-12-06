@@ -67,14 +67,37 @@ The token is never logged and never hardcoded. Order:
 
 `allowlist` may be an array of chat ids or a comma string. Empty: the first chat that writes
 becomes the operator's, and only it is answered. Other settings mirror the mod's kit.json:
-`poll` (default true), `orders` (default true), `details` (default true).
+`poll` (default true), `orders` (default true), `details` (default true), `autostart`
+(default true — see below).
 
 Session folders come from `GENTLE_SHELL_AGENT_DIR`, else `GENTLE_SHELL_HOME` (falling back to
 `USERPROFILE`/`HOME`) with `.gentle-shell/agent` and `.pi/agent` — the same rule as the Herdr mod.
 
+### Autostart (default on)
+
+The extension starts the bridge itself when a session loads: its `session_start` hook runs
+`autostartBridge` once per session load, fire-and-forget, using the token from
+`GENTLE_TELEGRAM_TOKEN` or `config.local.json`. It is idempotent — a live bridge pid in
+`<agentDir>/desktop/telegram-bridge.pid` is left alone, so reloads, resumes and new sessions never
+start a second poller. Without a token it skips.
+
+Disable it with `"autostart": false` in `config.local.json`:
+
+```json
+{ "token": "123456789:AA...", "allowlist": [123456789], "autostart": false }
+```
+
+Autostart never blocks or slows the session. An unreadable config, a failed spawn or an unwritable
+pid file is swallowed, and the outcome — the started pid, or the skip/failure reason, never the
+token — is written to `<agentDir>/desktop/telegram-bridge.log` next to the state file, so a silent
+failure stays diagnosable later. `start`/`stop`/`check` in the tool and
+`node gentle-shell-gpui/poller.mjs` still work as before.
+
 ## Use
 
-Run `node gentle-shell-gpui/poller.mjs`. The installed Pi build publishes
+With autostart on (the default) the bridge is already up once a session has loaded; a manual
+`node gentle-shell-gpui/poller.mjs` is only needed when autostart is disabled or the token is set
+later. The installed Pi build publishes
 `<agentDir>/desktop/sessions/<sessionId>.json` itself, so the poller alone sees blockers and orders.
 `node gentle-shell-gpui/bridge.mjs` also works and additionally runs the deriver for a build that
 publishes no feed; the deriver yields to the real writer, so on a current build it changes nothing.

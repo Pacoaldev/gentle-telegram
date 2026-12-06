@@ -19,7 +19,7 @@
 // Reaching into mods/ is read-only: this port never edits the Herdr mod (S1).
 
 import { readFile, writeFile, readdir, stat, mkdir } from "node:fs/promises";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { tmpdir } from "node:os";
@@ -52,11 +52,12 @@ const OUTBOX_STEP_MS = 80;
 const LOG_MAX = 100;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+const POLLER_PATH = fileURLToPath(import.meta.url);
 
 // --- pure glue (tested by tests/gpui-port.test.js) --------------------------------------------
 
 /** Settings a config file or the environment may carry; every default matches the mod's kit.json. */
-const DEFAULTS = () => ({ token: null, allowlist: "", poll: true, orders: true, details: true });
+const DEFAULTS = () => ({ token: null, allowlist: "", poll: true, orders: true, details: true, autostart: true });
 
 const trimStr = (value) => (typeof value === "string" ? value.trim() : "");
 
@@ -91,6 +92,7 @@ export function parseConfigFile(text) {
     poll: raw.poll !== false,
     orders: raw.orders !== false,
     details: raw.details !== false,
+    autostart: raw.autostart !== false,
   };
 }
 
@@ -271,6 +273,127 @@ async function appendLog(path, text) {
     await writeFile(path, `${lines.slice(-LOG_MAX).join("\n")}\n`);
   } catch {
     // Logging is a courtesy; a read-only folder must never stop the bridge.
+  }
+}
+
+// --- bridge lifecycle (the tool's start/stop and the session-load autostart) -------------------
+
+/** The pid file of the bridge: `<agentDir>/desktop/telegram-bridge.pid`, or null with no folder. */
+export function pidPath(dirs) {
+  const base = Array.isArray(dirs) ? dirs[0] : dirs;
+  return base ? `${dirOf(base)}/desktop/telegram-bridge.pid` : null;
+}
+
+/** The pid recorded in the file, or null when it is missing or not a positive integer. */
+export async function readPid(path) {
+  if (!path) return null;
+  try {
+    const pid = Number(trimStr(await readFile(path, "utf8")));
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when a process with that pid exists (signal 0 probes without killing it). */
+export function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** This poller as a detached child with no console window (Windows `spawn` otherwise flashes one). */
+export function spawnPoller({ env = process.env } = {}) {
+  return spawn(process.execPath, [POLLER_PATH], { detached: true, stdio: "ignore", env, windowsHide: true });
+}
+
+/** SIGTERM a pid this process owns; never fatal. */
+export function terminatePid(pid) {
+  try {
+    process.kill(pid, "SIGTERM");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Start the bridge once: spawn it detached and claim the pid file with an exclusive create, so two
+ * session loads racing cannot both win. An `EEXIST` with a live pid means another session already
+ * brought the bridge up: the child we just spawned is ours, so it is SIGTERMed and the existing pid
+ * file is left byte-identical. An `EEXIST` with a dead pid (a stale file) is taken over. Any other
+ * pid-write failure keeps today's tolerant behavior: the bridge still runs and the failure only
+ * costs `stop` a guess.
+ */
+export async function startBridge({ dirs, spawnFn = spawnPoller, isAlive = alive, terminate = terminatePid } = {}) {
+  const path = pidPath(dirs);
+  const running = await readPid(path);
+  if (running && isAlive(running)) return { started: false, pid: running };
+
+  const child = spawnFn();
+  child.unref();
+  const pid = child.pid ?? null;
+  if (!path || !pid) return { started: true, pid };
+
+  try {
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, String(pid), { flag: "wx" });
+    return { started: true, pid };
+  } catch (error) {
+    if (error?.code !== "EEXIST") return { started: true, pid };
+    const existing = await readPid(path);
+    if (existing && isAlive(existing)) {
+      terminate(pid);
+      return { started: false, pid: existing };
+    }
+    try {
+      await writeFile(path, String(pid));
+    } catch {
+      // A stale pid file that could not be replaced only costs `stop` a guess; the bridge still runs.
+    }
+    return { started: true, pid };
+  }
+}
+
+/** The bridge log next to the state file, or null with no agent folder. */
+function bridgeLogPath(dirs) {
+  const base = Array.isArray(dirs) ? dirs[0] : dirs;
+  return base ? `${dirOf(base)}/desktop/telegram-bridge.log` : null;
+}
+
+/**
+ * Session-load autostart: bring the bridge up once, idempotently and never fatally. An unreadable
+ * config, a failed spawn or an unwritable pid file is swallowed and reported in the bridge log; a
+ * missing token or an explicit `"autostart": false` is a logged skip. The token is never logged.
+ * Resolves to the outcome and never rejects.
+ */
+export async function autostartBridge({ env = process.env, dir = HERE, dirs = agentDirs(env), spawnFn = spawnPoller, isAlive = alive } = {}) {
+  const log = makeLogger(bridgeLogPath(dirs));
+  try {
+    const config = await loadConfig({ env, dir });
+    if (!config.autostart) {
+      log('Autostart off ("autostart": false): the bridge was not started.');
+      return { started: false, reason: "disabled" };
+    }
+    if (!config.token) {
+      log("Autostart skipped: no bot token in GENTLE_TELEGRAM_TOKEN or config.local.json.");
+      return { started: false, reason: "no_token" };
+    }
+    const result = await startBridge({ dirs, spawnFn, isAlive });
+    if (!result.started) {
+      log(`Autostart skipped: the bridge is already running (pid ${result.pid}).`);
+      return { ...result, reason: "already_running" };
+    }
+    log(`Bridge started at session load (pid ${result.pid ?? "?"}).`);
+    return { ...result, reason: "started" };
+  } catch (error) {
+    log(`Autostart failed: ${errorText(error)}`);
+    return { started: false, reason: "failed", error: errorText(error) };
+  } finally {
+    await log.flush();
   }
 }
 

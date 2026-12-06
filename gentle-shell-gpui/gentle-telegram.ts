@@ -1,8 +1,9 @@
 // Gentle Shell GPUI: the Telegram bridge controls (S2, S4). The bridge itself is the standalone
 // Node poller in ./poller.mjs (a copy of the Herdr mod's bridge, reusing mods/gentle-telegram/lib).
-// This extension only exposes the mod's five commands as one tool, with the same settings —
-// `poll`, `orders`, `details`, `allowlist` and the bot token — read from config.local.json next to
-// this file, with env GENTLE_TELEGRAM_TOKEN winning (S6: the token is never logged or hardcoded).
+// This extension exposes the mod's five commands as one tool, with the same settings —
+// `poll`, `orders`, `details`, `allowlist`, `autostart` and the bot token — read from
+// config.local.json next to this file, with env GENTLE_TELEGRAM_TOKEN winning (S6: the token is
+// never logged or hardcoded). Autostart (default on) brings the bridge up once per session load.
 //
 //   check         getMe: is the token good?
 //   start         spawn the poller detached (feed loop + long getUpdates)
@@ -12,43 +13,28 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { spawn } from "node:child_process";
-import { readFile, writeFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
 import {
   loadConfig, agentDirs, statePath, readState, saveState, getMe, scanSessions, orderTarget, sendOrder,
+  pidPath, readPid, alive, startBridge, autostartBridge,
 } from "./poller.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
-const POLLER = `${HERE}poller.mjs`;
 
 const trim = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-
-const pidPath = (dirs: string[]) => (dirs[0] ? `${dirs[0].replace(/[/\\]+$/, "")}/desktop/telegram-bridge.pid` : null);
-
-async function readPid(path: string | null): Promise<number | null> {
-  if (!path) return null;
-  try {
-    const pid = Number(trim(await readFile(path, "utf8")));
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 const line = (content: string) => ({ content: [{ type: "text" as const, text: content }], details: undefined });
 
 export default function gentleTelegram(pi: ExtensionAPI) {
+  // Autostart (default on): one idempotent bring-up per session load. Any failure — unreadable
+  // config, failed spawn, unwritable pid file — is logged to the bridge log next to the state file
+  // and swallowed; the session loads normally and the token is never logged.
+  pi.on("session_start", () => {
+    void autostartBridge({ dir: HERE }).catch(() => null);
+  });
+
   pi.registerTool({
     name: "gentle_telegram",
     label: "Telegram bridge",
@@ -80,19 +66,9 @@ export default function gentleTelegram(pi: ExtensionAPI) {
 
       if (params.action === "start") {
         if (!config.token) return line("No bot token: set GENTLE_TELEGRAM_TOKEN or write token in config.local.json.");
-        const path = pidPath(dirs);
-        const running = await readPid(path);
-        if (running && alive(running)) return line(`The bridge is already running (pid ${running}).`);
-        const child = spawn(process.execPath, [POLLER], { detached: true, stdio: "ignore", env: process.env, windowsHide: true });
-        child.unref();
-        if (path && child.pid) {
-          try {
-            await writeFile(path, String(child.pid));
-          } catch {
-            // A pid file that cannot be written only costs `stop` a guess; the bridge still runs.
-          }
-        }
-        return line(`Bridge started (pid ${child.pid ?? "?"}). It polls the sessions every 4s.`);
+        const result = await startBridge({ dirs });
+        if (!result.started) return line(`The bridge is already running (pid ${result.pid}).`);
+        return line(`Bridge started (pid ${result.pid ?? "?"}). It polls the sessions every 4s.`);
       }
 
       if (params.action === "stop") {

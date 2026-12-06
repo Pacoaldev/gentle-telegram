@@ -23,7 +23,12 @@ test("poller.mjs: every execFile spawn hides its console window on Windows", () 
   assert.match(options, /windowsHide\s*:\s*true/, `execFile options must set windowsHide: true, got: {${options}}`);
 });
 
-test("gentle-telegram.ts: the detached poller spawn hides its console window on Windows", () => {
-  const options = optionsObject(extensionSource, "spawn");
+test("poller.mjs: the detached poller spawn hides its console window on Windows", () => {
+  const options = optionsObject(pollerSource, "spawn");
   assert.match(options, /windowsHide\s*:\s*true/, `spawn options must set windowsHide: true, got: {${options}}`);
+});
+
+test("gentle-telegram.ts: start delegates to the shared lifecycle, not its own spawn", () => {
+  assert.match(extensionSource, /startBridge\(/, "the extension must reuse the shared start, not build its own spawn options");
+  assert.doesNotMatch(extensionSource, /child_process/, "the extension must not spawn the poller itself");
 });

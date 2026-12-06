@@ -18,7 +18,7 @@ import {
 } from "../gentle-shell-gpui/poller.mjs";
 import { createState } from "../mods/gentle-telegram/lib/state.js";
 
-const DEFAULTS = { token: null, allowlist: "", poll: true, orders: true, details: true };
+const DEFAULTS = { token: null, allowlist: "", poll: true, orders: true, details: true, autostart: true };
 
 /** A feed snapshot as the Gentle Shell writes it, blocked on an option question. */
 function snapshot({
@@ -48,7 +48,7 @@ test("parseConfigFile: a valid file is normalized, allowlist array joined, token
   const parsed = parseConfigFile(
     JSON.stringify({ token: "  abc:def  ", allowlist: [111, 222], poll: false, orders: false, details: false }),
   );
-  assert.deepEqual(parsed, { token: "abc:def", allowlist: "111, 222", poll: false, orders: false, details: false });
+  assert.deepEqual(parsed, { token: "abc:def", allowlist: "111, 222", poll: false, orders: false, details: false, autostart: true });
 });
 
 test("parseConfigFile: only an explicit false turns a switch off", () => {
