@@ -3,7 +3,14 @@
 </p>
 
 # Telegram Bridge
-A Herdr app mod (`gentle-telegram`) that puts Telegram in the loop of a [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell) session: the option question a session is blocked on goes to your phone with one button per option, and a message you send from Telegram runs as a prompt in the newest session.
+This repository carries two Telegram bridges for two hosts, sharing one bot-token contract:
+
+- **Herdr mod** — `mods/gentle-telegram/`, installed into the [Herdr app](https://herdr.dev); documented below and in [`RECIPE.md`](RECIPE.md).
+- **gentle-shell-gpui bridge** — `gentle-shell-gpui/`, a plain Node process plus a thin Pi extension for the Gentle Shell desktop app; documented in the [gentle-shell-gpui bridge](#gentle-shell-gpui-bridge) section below and in [`gentle-shell-gpui/README.md`](gentle-shell-gpui/README.md).
+
+The two surfaces are independent: installing or changing one does not touch the other, and `mods/` is untouched by the gpui work.
+
+The **Herdr mod** (`gentle-telegram`) puts Telegram in the loop of a [Gentle Shell](https://github.com/Gentleman-Programming/gentle-shell) session: the option question a session is blocked on goes to your phone with one button per option, and a message you send from Telegram runs as a prompt in the newest session.
 
 The point is which path answers. A tap writes a `gentle-shell.desktop-action/v1` file (`kind: "answer_question"`, `args: { toolCallId, option, via: "session" }`) into `<agentDir>/desktop/inbox/<sessionId>/`, which is the path that actually unblocks Pi: no terminal keys, no pane scraping.
 
@@ -85,6 +92,48 @@ herdr-app check mods/gentle-telegram        # the mod loads once, and what is wr
 `mods/gentle-telegram/lib/` holds the rules (the Telegram wire format, the feed extraction, the action files, the dedup state) with no host imports, so they are unit-tested without a bot, a machine or a window. `runtime.js` is the wiring, `main.js` the view and the loops, `ui.js`/`tokens.js` the drawing.
 
 Verified end-to-end on Windows (Herdr 0.1.17, 2026-11-24): a real bot token (`Token is good: @Gentle9Bot`), a tap answering a live session, and a Telegram message arriving as a prompt. Still untested: macOS, Linux, a remote machine's window, group chats, and a `pendingQuestion` of kind `prompt`. See [`RECIPE.md`](RECIPE.md).
+
+## gentle-shell-gpui bridge
+The second surface is `gentle-shell-gpui/`: a plain Node process plus a thin Pi extension for the **gentle-shell-gpui** desktop app. It does the same job as the Herdr mod — the option question a session is blocked on goes to Telegram with one inline button per option, and a Telegram message is relayed as an order into the newest session — reusing the mod's tested pure logic (`mods/gentle-telegram/lib/*.js`) and re-wiring only the host side. The gpui app has no mod `View` API, so the bridge runs as a process instead of a mod. See [`gentle-shell-gpui/README.md`](gentle-shell-gpui/README.md).
+
+### Install
+The app home is app-written, so the extension is installed as two entries under `<agentDir>/extensions/` and the repo layout must survive the install:
+
+```sh
+node gentle-shell-gpui/install-extension.mjs install   # junction + generated shim (idempotent)
+node gentle-shell-gpui/install-extension.mjs status    # 0 = installed & up to date; 1 = absent/wrong
+node gentle-shell-gpui/install-extension.mjs remove    # delete exactly those two entries
+```
+
+`install` writes `gentle-telegram-src` (a directory junction to the repo root) plus a generated `gentle-telegram.ts` shim, and refuses without touching anything when an unrelated `gentle-telegram.ts` already exists. Restart Gentle Shell after install (or remove) so the app picks up the extension list.
+
+### Configure
+The token is never logged and never hardcoded. `GENTLE_TELEGRAM_TOKEN` wins; otherwise the **gitignored** `gentle-shell-gpui/config.local.json` next to the poller supplies the token and settings:
+
+```json
+{ "token": "123456789:AA...", "allowlist": [123456789], "autostart": true }
+```
+
+`allowlist` may be an array of chat ids or a comma string. Empty: the first chat that writes becomes the operator's, and only it is answered. Other settings mirror the mod's kit.json: `poll`, `orders`, `details`, and `autostart`.
+
+### Autostart
+On by default: the extension's `session_start` hook brings the bridge up once per session load, idempotently — a live pid is left alone, and without a token it skips. Disable it with `"autostart": false` in `config.local.json`.
+
+### Control
+Or call the `gentle_telegram` tool:
+
+| action | what it does |
+| ------ | ------------ |
+| `check` | `getMe`: is the token good? |
+| `start` | spawn the poller detached (pid in `<agentDir>/desktop/telegram-bridge.pid`) |
+| `stop` | stop the poller |
+| `send {text}` | relay one order to the newest session with an inbox |
+| `forget-chat` | forget the learned operator chat |
+
+With autostart on the bridge is already up after a session loads; a manual `node gentle-shell-gpui/poller.mjs` is only needed when autostart is disabled or the token is set later.
+
+### Runtime files
+Outside the repo, under `<agentDir>/desktop/`: `telegram-bridge.pid`, `telegram-bridge.log`, and `telegram-bridge-state.json`.
 
 <p align="center">
   <a href="https://github.com/Gentleman-Programming/gentle-ai">
